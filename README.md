@@ -60,14 +60,16 @@ The pack keeps the photo's own angle (no warp): its far corner sits at the back 
 behind the front edge; the bottle is moved back so it stands on the counter, not on its edge.
 The product track is fitted to points on the counter itself (bell base + front edge from a front track, the back edge
 from a back track), so the products follow their spot through the parallax of the crane move. The comp writes only an
-RGBA layer that ffmpeg overlays, so the rest of the frame is not re-graded. Scripts in `compositing/` (Python, opencv):
+RGBA layer that ffmpeg overlays (BT.709), so the rest of the frame is not re-graded; outputs are tagged bt709/tv —
+an untagged file was shown with a brightness jump ("flash") by players. Scripts in `compositing/` (Python, opencv):
 ```bash
 ffmpeg -i public/jude.mp4 -vf "bwdif=mode=send_field:parity=tff:deint=all" -r 50 \
   -c:v libx264 -crf 12 -preset slow -pix_fmt yuv420p -c:a copy public/jude-50p.mp4
 python3 compositing/cutout.py public/estrella-source.webp /tmp/estrella.png        # white background out
 python3 compositing/arrange.py /tmp/estrella.png public/estrella-cutout.png 62      # bottle 62 px back
 python3 compositing/track2.py public/jude-50p.mp4 /tmp/track2.json                 # front + back tracks, ref frame 150
-python3 compositing/blend_track.py /tmp/track2.json compositing/jude-track.json
+python3 compositing/track.py public/jude-50p.mp4 /tmp/track-wide.json            # wide first pass, for the entry
+python3 compositing/blend_track.py /tmp/track2.json compositing/jude-track.json /tmp/track-wide.json
 python3 compositing/comp.py public/jude-50p.mp4 public/estrella-cutout.png compositing/jude-track.json out/jude-estrella-50p.mp4
 ```
 Placement and grade are constants at the top of `comp.py` (bottle 220 px tall, pack front corner at 1631,955).

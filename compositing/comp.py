@@ -58,15 +58,15 @@ anchor = np.array([CORNER_DST[0], CORNER_DST[1] - 110, 1.0])
 cap = cv2.VideoCapture(vid); clean = None
 enc = None if only else subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-i', vid,
     '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', f'{W}x{H}', '-r', '50', '-i', '-',
-    '-filter_complex', '[0:v][1:v]overlay=format=auto:shortest=1[v]', '-map', '[v]', '-map', '0:a?',
-    '-c:v', 'libx264', '-crf', '12', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-c:a', 'copy', out], stdin=subprocess.PIPE)
+    '-filter_complex', '[1:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[l];[0:v][l]overlay=format=yuv420:shortest=1[v]', '-map', '[v]', '-map', '0:a?',
+    '-c:v', 'libx264', '-crf', '12', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-c:a', 'copy', out], stdin=subprocess.PIPE)
 rng = np.random.default_rng(7); i = -1
 while True:
     ok, f = cap.read(); i += 1
     if not ok: break
     if i == COVER_FROM - 4: clean = f.astype(np.float32)
     C = A = None
-    if FIRST + 10 <= i < CARD and (only is None or i in only):
+    if FIRST <= i < CARD and (only is None or i in only):
         # the source repeats each picture twice: take the motion over two frames, so every frame gets the same blur
         A1 = M(i); vel = (M(i + 1) - M(i - 1)) / 2.0
         n = int(np.clip(np.linalg.norm(vel @ anchor) / 1.2, 1, 11))

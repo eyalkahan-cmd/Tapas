@@ -74,9 +74,28 @@ while True:
         C = sum(warp(C0, A1 + t * vel) for t in ts) / len(ts)
         A = sum(warp(A0, A1 + t * vel) for t in ts) / len(ts)
         if i >= COVER_FROM and clean is not None:
-            d = cv2.GaussianBlur(np.abs(f.astype(np.float32) - clean).max(2), (0, 0), 1.2)
-            m = cv2.dilate(np.clip((d - 12) / 16, 0, 1), np.ones((5, 5), np.uint8))
-            hold = 1 - cv2.GaussianBlur(m, (0, 0), 1.5)
+            # only large, solid changes (the cloche rim, the logo's white) hide the products; noise does not
+            d = np.abs(cv2.GaussianBlur(f.astype(np.float32), (0, 0), 2.5) - cv2.GaussianBlur(clean, (0, 0), 2.5)).max(2)
+            m = (d > 35).astype(np.uint8)
+            m = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
+            m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))).astype(np.float32)
+            soft = np.clip((d - 20) / 30, 0, 1)                    # follows the rim's soft (out-of-focus) edge
+            m = np.maximum(m * soft, cv2.erode(m, np.ones((9, 9), np.uint8)))
+            # the cloche: the logo's white plus its dark rim. The rim is invisible to the difference over the dark
+            # counter, so measure its thickness where it crosses bright things and cover out to its outer edge.
+            gf = cv2.GaussianBlur(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (0, 0), 2).astype(np.float32)
+            gc = cv2.GaussianBlur(cv2.cvtColor(clean.astype(np.uint8), cv2.COLOR_BGR2GRAY), (0, 0), 2).astype(np.float32)
+            white = ((gf > 205) & (gc < 185)).astype(np.uint8)
+            white = cv2.morphologyEx(white, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+            n, lab, st, _ = cv2.connectedComponentsWithStats(white)
+            white = np.isin(lab, [j for j in range(1, n) if st[j, cv2.CC_STAT_AREA] > 8000]).astype(np.uint8)
+            if white.any():
+                dist = cv2.distanceTransform(1 - white, cv2.DIST_L2, 5)
+                dark = ((gc - gf) > 40) & (gc > 110) & (white == 0) & (dist < 120)   # rim over bright background
+                width = (np.percentile(dist[dark], 85) if dark.sum() > 200 else 45) + 6
+                cover = np.clip((width - dist) / 10, 0, 1)
+                m = np.maximum(m, cover)
+            hold = 1 - cv2.GaussianBlur(m, (0, 0), 2.0)
             C, A = C * hold[:, :, None], A * hold
         Cg = C + rng.normal(0, 0.012, (H, W, 1)).astype(np.float32) * (A > 0.2)[:, :, None] * A[:, :, None]
         un = np.where(A[:, :, None] > 1e-4, Cg / np.maximum(A, 1e-4)[:, :, None], 0)

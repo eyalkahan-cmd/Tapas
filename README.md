@@ -54,22 +54,26 @@ npx remotion render VidBranded out/vid-branded-50p.mp4
 ```
 
 ## JUDE shot: Estrella Damm product placement
-Six-pack and bottle planted on the counter between the bell and the plant (right), tracked through the pull-back
-(~1.4–5.1 s), hidden behind the cloche rim and logo by a soft difference matte from 4.68 s; the logo card is untouched.
-The pack keeps the photo's own angle (no warp): its far corner sits at the back of the counter, its front corner just
-behind the front edge; the bottle is moved back so it stands on the counter, not on its edge.
-The product track is fitted to points on the counter itself (bell base + front edge from a front track, the back edge
-from a back track), so the products follow their spot through the parallax of the crane move. The comp writes only an
-RGBA layer that ffmpeg overlays (BT.709), so the rest of the frame is not re-graded; outputs are tagged bt709/tv —
-an untagged file was shown with a brightness jump ("flash") by players. Scripts in `compositing/` (Python, opencv):
+Six-pack and bottle planted on the counter between the bell and the plant (right). The pack keeps the photo's own angle
+(no warp): far corner at the back of the counter, front corner just behind the front edge; the bottle is moved back so
+it stands on the counter. The logo card is untouched.
+
+Tracking (`build_track.py`): the crane move has strong parallax, so the products follow their own spot on the counter:
+horizontal from the bell (front) and back-counter tracks weighted to the pack's depth, height from the bell carried
+over with a parallax term fitted on the counter's front edge (K = 62.3), scale/roll from the back track.
+The source repeats each picture twice during the move; the track only steps on new pictures, like the background.
+
+Cover (`comp.py`, from 4.68 s): the cloche's white plus its rim hide the products; the rim's thickness is measured
+where it crosses bright background, so it also covers over the dark counter. Small changes (compression noise) are
+ignored, so the products do not flicker as the cloche flies in. The comp is an RGBA layer overlaid by ffmpeg (BT.709);
+outputs are tagged bt709/tv.
 ```bash
 ffmpeg -i public/jude.mp4 -vf "bwdif=mode=send_field:parity=tff:deint=all" -r 50 \
   -c:v libx264 -crf 12 -preset slow -pix_fmt yuv420p -c:a copy public/jude-50p.mp4
-python3 compositing/cutout.py public/estrella-source.webp /tmp/estrella.png        # white background out
-python3 compositing/arrange.py /tmp/estrella.png public/estrella-cutout.png 62      # bottle 62 px back
-python3 compositing/track2.py public/jude-50p.mp4 /tmp/track2.json                 # front + back tracks, ref frame 150
-python3 compositing/track.py public/jude-50p.mp4 /tmp/track-wide.json            # wide first pass, for the entry
-python3 compositing/blend_track.py /tmp/track2.json compositing/jude-track.json /tmp/track-wide.json
+python3 compositing/cutout.py public/estrella-source.webp /tmp/estrella.png
+python3 compositing/arrange.py /tmp/estrella.png public/estrella-cutout.png 62
+python3 compositing/track.py public/jude-50p.mp4 /tmp/track-wide.json
+python3 compositing/track2.py public/jude-50p.mp4 /tmp/track2.json
+python3 compositing/build_track.py public/jude-50p.mp4 /tmp/track2.json /tmp/track-wide.json compositing/jude-track.json 62.3
 python3 compositing/comp.py public/jude-50p.mp4 public/estrella-cutout.png compositing/jude-track.json out/jude-estrella-50p.mp4
 ```
-Placement and grade are constants at the top of `comp.py` (bottle 220 px tall, pack front corner at 1631,955).

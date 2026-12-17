@@ -52,3 +52,17 @@ same bwdif command as above): rings on the croquetas (1.0–2.2 s), speed lines 
 ```bash
 npx remotion render VidBranded out/vid-branded-50p.mp4
 ```
+
+## JUDE shot: Estrella Damm product placement
+Six-pack and bottle planted on the counter between the bell and the plant (right), tracked through the pull-back
+(~1.4–5.1 s), hidden behind the cloche rim and logo by a difference matte from 4.68 s; the logo card is untouched.
+Scripts in `compositing/` (Python, `pip install opencv-python-headless`):
+```bash
+ffmpeg -i public/jude.mp4 -vf "bwdif=mode=send_field:parity=tff:deint=all" -r 50 \
+  -c:v libx264 -crf 12 -preset slow -pix_fmt yuv420p -c:a copy public/jude-50p.mp4
+python3 compositing/cutout.py public/estrella-source.webp /tmp/estrella.png      # white background out
+python3 compositing/flatten.py /tmp/estrella.png public/estrella-cutout.png      # pack base re-seated for a counter-level camera
+python3 compositing/track.py public/jude-50p.mp4 compositing/jude-track.json     # camera track, ref frame 150
+python3 compositing/comp.py public/jude-50p.mp4 public/estrella-cutout.png compositing/jude-track.json out/jude-estrella-50p.mp4
+```
+Placement and grade are constants at the top of `comp.py` (bottle height 232 px, centre x 1622, base y 938).

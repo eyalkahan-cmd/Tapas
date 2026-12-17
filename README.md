@@ -55,14 +55,19 @@ npx remotion render VidBranded out/vid-branded-50p.mp4
 
 ## JUDE shot: Estrella Damm product placement
 Six-pack and bottle planted on the counter between the bell and the plant (right), tracked through the pull-back
-(~1.4–5.1 s), hidden behind the cloche rim and logo by a difference matte from 4.68 s; the logo card is untouched.
-Scripts in `compositing/` (Python, `pip install opencv-python-headless`):
+(~1.4–5.1 s), hidden behind the cloche rim and logo by a soft difference matte from 4.68 s; the logo card is untouched.
+The pack keeps the photo's own angle (no warp): its far corner sits at the back of the counter, its front corner just
+behind the front edge; the bottle is moved back so it stands on the counter, not on its edge.
+The product track is fitted to points on the counter itself (bell base + front edge from a front track, the back edge
+from a back track), so the products follow their spot through the parallax of the crane move. The comp writes only an
+RGBA layer that ffmpeg overlays, so the rest of the frame is not re-graded. Scripts in `compositing/` (Python, opencv):
 ```bash
 ffmpeg -i public/jude.mp4 -vf "bwdif=mode=send_field:parity=tff:deint=all" -r 50 \
   -c:v libx264 -crf 12 -preset slow -pix_fmt yuv420p -c:a copy public/jude-50p.mp4
-python3 compositing/cutout.py public/estrella-source.webp /tmp/estrella.png      # white background out
-python3 compositing/flatten.py /tmp/estrella.png public/estrella-cutout.png      # pack base re-seated for a counter-level camera
-python3 compositing/track.py public/jude-50p.mp4 compositing/jude-track.json     # camera track, ref frame 150
+python3 compositing/cutout.py public/estrella-source.webp /tmp/estrella.png        # white background out
+python3 compositing/arrange.py /tmp/estrella.png public/estrella-cutout.png 62      # bottle 62 px back
+python3 compositing/track2.py public/jude-50p.mp4 /tmp/track2.json                 # front + back tracks, ref frame 150
+python3 compositing/blend_track.py /tmp/track2.json compositing/jude-track.json
 python3 compositing/comp.py public/jude-50p.mp4 public/estrella-cutout.png compositing/jude-track.json out/jude-estrella-50p.mp4
 ```
-Placement and grade are constants at the top of `comp.py` (bottle height 232 px, centre x 1622, base y 938).
+Placement and grade are constants at the top of `comp.py` (bottle 220 px tall, pack front corner at 1631,955).

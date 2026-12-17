@@ -1,84 +1,94 @@
+# Plant the product cutout on the counter of the JUDE shot.
+# Writes only an RGBA layer and lets ffmpeg overlay it, so every pixel outside the products
+# (and the whole logo card) stays exactly as in the source.
 import cv2, numpy as np, json, sys, subprocess
 vid, prod, trk, out = sys.argv[1:5]
 only = [int(x) for x in sys.argv[5].split(',')] if len(sys.argv) > 5 else None
 W, H = 1920, 1080
-# ---------- product layer in reference-frame coordinates ----------
+# ---------- placement (reference frame 150) ----------
+BOTTLE_H, BOTTLE_PX = 220, 1130          # bottle height on screen / in the cutout
+CORNER_SRC = (615, 1231)                 # pack's front bottom corner in the cutout
+CORNER_DST = (1631, 955)                 # ... on the counter, just behind the front edge
 P = cv2.imread(prod, -1).astype(np.float32) / 255
-BOTTLE_H, BOTTLE_PX = 232, 1130          # target bottle height in px  /  bottle height in cutout
 k = BOTTLE_H / BOTTLE_PX
-ph, pw = int(P.shape[0] * k), int(P.shape[1] * k)
+ph, pw = round(P.shape[0] * k), round(P.shape[1] * k)
 P = cv2.resize(P, (pw, ph), interpolation=cv2.INTER_AREA)
-CX, BASE = 1622, 938                      # centre x, base line (on the counter, just behind the bell)
-x0, y0 = CX - pw // 2, BASE - ph + 3
+x0, y0 = round(CORNER_DST[0] - CORNER_SRC[0] * k), round(CORNER_DST[1] - CORNER_SRC[1] * k)
 rgb, a = P[:, :, :3].copy(), P[:, :, 3].copy()
-# grade: warm tungsten, lower exposure and saturation, light from above
+# grade: warm tungsten, lower exposure, light from above
 hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV); hsv[:, :, 1] *= 0.90; rgb = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
-rgb = rgb * np.array([0.70, 0.84, 0.97], np.float32)            # BGR warm
-ramp = np.linspace(1.0, 0.62, ph, dtype=np.float32)[:, None, None]  # top lit, base in shade
-rgb = rgb * ramp * 0.86
-rgb = 0.025 + rgb * 0.97                                         # lift blacks to the plate's
-rgb = np.clip(rgb, 0, 1) ** 1.05
+rgb = rgb * np.array([0.70, 0.84, 0.97], np.float32)
+rgb = rgb * np.linspace(1.0, 0.62, ph, dtype=np.float32)[:, None, None] * 0.86
+rgb = np.clip(0.025 + rgb * 0.97, 0, 1) ** 1.05
 rgb = cv2.GaussianBlur(rgb, (0, 0), 0.75); a = cv2.GaussianBlur(a, (0, 0), 0.6)
-def canvas(c=1): return np.zeros((H, W, c), np.float32) if c > 1 else np.zeros((H, W), np.float32)
+def canvas(c=1): return np.zeros((H, W, c) if c > 1 else (H, W), np.float32)
 L_rgb, L_a = canvas(3), canvas()
 L_rgb[y0:y0+ph, x0:x0+pw] = rgb * a[:, :, None]; L_a[y0:y0+ph, x0:x0+pw] = a
-# contact shadow + soft occlusion from the base silhouette
+# contact shadow along each column's base + soft occlusion
 foot = canvas()
 for c in range(pw):
     ys = np.nonzero(a[:, c] > 0.5)[0]
-    if len(ys) and ys.max() > ph * 0.75: foot[y0 + ys.max() - 3:y0 + ys.max() + 3, x0 + c] = 1
-sh = 0.75 * cv2.GaussianBlur(foot, (0, 0), 3) / max(cv2.GaussianBlur(foot, (0, 0), 3).max(), 1e-6)
+    if len(ys) and ys.max() > ph * 0.7: foot[y0 + ys.max() - 3:y0 + ys.max() + 3, x0 + c] = 1
+sh = cv2.GaussianBlur(foot, (0, 0), 3); sh = 0.75 * sh / max(sh.max(), 1e-6)
 amb = cv2.dilate(foot, np.ones((9, 15), np.uint8)); sh = np.clip(sh + 0.35 * cv2.GaussianBlur(amb, (0, 0), 9), 0, 0.8)
-sh[:BASE-45] = 0
-# reflection in the steel: flipped, squashed, blurred, fading
-fl = cv2.flip(np.dstack([rgb * a[:, :, None], a]), 0)
-rh = int(ph * 0.55); fl = cv2.resize(fl, (pw, rh))
-fade = np.clip(1 - np.arange(rh) / 26.0, 0, 1)[:, None] * 0.22
+sh *= (1 - L_a)                                       # no shadow on the products themselves
+# reflection in the steel, per column below its base, fading
 R_rgb, R_a = canvas(3), canvas()
-yb = BASE + 1; R_rgb[yb:yb+rh, x0:x0+pw] = fl[:, :, :3] * fade[:, :, None]; R_a[yb:yb+rh, x0:x0+pw] = fl[:, :, 3] * fade
+for c in range(pw):
+    ys = np.nonzero(a[:, c] > 0.5)[0]
+    if not len(ys) or ys.max() < ph * 0.7: continue
+    b = ys.max(); n = min(26, b)
+    seg = np.arange(n); src_rows = b - (seg * 1.8).astype(int).clip(0, b)
+    f = (1 - seg / 26.0) * 0.22
+    R_rgb[y0 + b + 1:y0 + b + 1 + n, x0 + c] = rgb[src_rows, c] * (a[src_rows, c] * f)[:, None]
+    R_a[y0 + b + 1:y0 + b + 1 + n, x0 + c] = a[src_rows, c] * f
 R_rgb, R_a = cv2.GaussianBlur(R_rgb, (0, 0), 2.5), cv2.GaussianBlur(R_a, (0, 0), 2.5)
-# ---------- per-frame ----------
-T = {int(k): np.array(v) for k, v in json.load(open(trk)).items()}
+# one premultiplied layer: shadow, then reflection, then product
+def over(C, A, c2, a2): return c2 + C * (1 - a2)[:, :, None], a2 + A * (1 - a2)
+C0, A0 = canvas(3), sh.copy()
+C0, A0 = over(C0, A0, R_rgb, R_a)
+C0, A0 = over(C0, A0, L_rgb, L_a)
+# ---------- per frame ----------
+T = {int(kk): np.array(v) for kk, v in json.load(open(trk)).items()}
 FIRST, LAST = min(T), max(T)
 def M(i): return T[min(max(i, FIRST), LAST)]
 def warp(img, A): return cv2.warpAffine(img, A[:2], (W, H), flags=cv2.INTER_LINEAR, borderValue=0)
 COVER_FROM, CARD = 234, 258
-cap = cv2.VideoCapture(vid)
-clean = None; bbox = (x0 - 20, y0 - 20, x0 + pw + 20, BASE + 40)
-enc = None if only else subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{W}x{H}', '-r', '50', '-i', '-',
-        '-i', vid, '-map', '0:v', '-map', '1:a?', '-c:v', 'libx264', '-crf', '12', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-c:a', 'copy', out], stdin=subprocess.PIPE)
+anchor = np.array([CORNER_DST[0], CORNER_DST[1] - 110, 1.0])
+cap = cv2.VideoCapture(vid); clean = None
+enc = None if only else subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-i', vid,
+    '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', f'{W}x{H}', '-r', '50', '-i', '-',
+    '-filter_complex', '[0:v][1:v]overlay=format=auto:shortest=1[v]', '-map', '[v]', '-map', '0:a?',
+    '-c:v', 'libx264', '-crf', '12', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-c:a', 'copy', out], stdin=subprocess.PIPE)
 rng = np.random.default_rng(7); i = -1
 while True:
     ok, f = cap.read(); i += 1
     if not ok: break
     if i == COVER_FROM - 4: clean = f.astype(np.float32)
+    C = A = None
     if FIRST + 10 <= i < CARD and (only is None or i in only):
-        # motion blur: sample the move across half a frame
-        A0, A1 = M(i - 1), M(i)
-        disp = np.linalg.norm((A1 - A0) @ [CX, BASE - 110, 1])
-        n = int(np.clip(disp / 1.5, 1, 9))
-        acc_c, acc_a, acc_s, acc_rc, acc_ra = 0, 0, 0, 0, 0
-        for t in (np.linspace(-0.25, 0.25, n) if n > 1 else [0]):
-            A = A1 + t * (A1 - A0)
-            acc_c = acc_c + warp(L_rgb, A); acc_a = acc_a + warp(L_a, A); acc_s = acc_s + warp(sh, A)
-            acc_rc = acc_rc + warp(R_rgb, A); acc_ra = acc_ra + warp(R_a, A)
-        c, al, s, rc, ra = acc_c / n, acc_a / n, acc_s / n, acc_rc / n, acc_ra / n
-        hold = np.ones((H, W), np.float32)
+        # the source repeats each picture twice: take the motion over two frames, so every frame gets the same blur
+        A1 = M(i); vel = (M(i + 1) - M(i - 1)) / 2.0
+        n = int(np.clip(np.linalg.norm(vel @ anchor) / 1.2, 1, 11))
+        ts = np.linspace(-0.5, 0.5, n) if n > 1 else [0.0]
+        C = sum(warp(C0, A1 + t * vel) for t in ts) / len(ts)
+        A = sum(warp(A0, A1 + t * vel) for t in ts) / len(ts)
         if i >= COVER_FROM and clean is not None:
-            d = np.abs(f.astype(np.float32) - clean).max(2)
-            d = cv2.GaussianBlur(d, (0, 0), 1.2)
-            m = np.clip((d - 12) / 16, 0, 1)
-            m = cv2.dilate(m, np.ones((5, 5), np.uint8))
+            d = cv2.GaussianBlur(np.abs(f.astype(np.float32) - clean).max(2), (0, 0), 1.2)
+            m = cv2.dilate(np.clip((d - 12) / 16, 0, 1), np.ones((5, 5), np.uint8))
             hold = 1 - cv2.GaussianBlur(m, (0, 0), 1.5)
-        g = f.astype(np.float32) / 255
-        g = g * (1 - (s * hold)[:, :, None])
-        g = g * (1 - (ra * hold)[:, :, None]) + rc * hold[:, :, None]
-        al = al * hold
-        grain = rng.normal(0, 0.012, (H, W, 1)).astype(np.float32)
-        g = g * (1 - al[:, :, None]) + (c * hold[:, :, None] + grain * al[:, :, None])
-        f = np.clip(g * 255 + 0.5, 0, 255).astype(np.uint8)
+            C, A = C * hold[:, :, None], A * hold
+        Cg = C + rng.normal(0, 0.012, (H, W, 1)).astype(np.float32) * (A > 0.2)[:, :, None] * A[:, :, None]
+        un = np.where(A[:, :, None] > 1e-4, Cg / np.maximum(A, 1e-4)[:, :, None], 0)
+        layer = np.dstack([un[:, :, ::-1], A]).clip(0, 1)
+        layer = (layer * 255 + 0.5).astype(np.uint8)
+    else:
+        layer = np.zeros((H, W, 4), np.uint8)
     if only:
-        if i in only: cv2.imwrite(f'{out}_{i}.png', f)
+        if i in only:
+            g = f.astype(np.float32) / 255; L = layer.astype(np.float32) / 255
+            g = g * (1 - L[:, :, 3:]) + L[:, :, 2::-1] * L[:, :, 3:]
+            cv2.imwrite(f'{out}_{i}.png', (g * 255).astype(np.uint8))
         if i >= max(only): break
-    else: enc.stdin.write(f.tobytes())
+    else: enc.stdin.write(layer.tobytes())
 if enc: enc.stdin.close(); enc.wait()
